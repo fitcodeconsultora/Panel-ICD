@@ -352,6 +352,14 @@ button { font-family: inherit; }
   margin-top: 6px;
 }
 
+.kpi-card .kpi-goal {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: #A6A39D;
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
 .kpi-card .kpi-delta {
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;

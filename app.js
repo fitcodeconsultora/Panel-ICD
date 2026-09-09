@@ -395,9 +395,9 @@ function renderKpiCards(record, data) {
 
   const cards = [
     { key: 'facturacion', label: 'Facturación', value: fmtMoney(record.facturacion), headline: true, deltaType: 'money', curr: record.facturacion, prevVal: prev?.facturacion },
-    { key: 'pctMeta', label: '% Meta', value: fmtPct(record.pctMeta), status: statusFor('pctMeta', record.pctMeta), deltaType: 'pp', curr: record.pctMeta, prevVal: prev?.pctMeta, betterWhen: 'up' },
-    { key: 'pctMetaVentas', label: '% Meta Ventas', value: fmtPct(record.pctMetaVentas), status: statusFor('pctMetaVentas', record.pctMetaVentas), deltaType: 'pp', curr: record.pctMetaVentas, prevVal: prev?.pctMetaVentas, betterWhen: 'up' },
-    { key: 'pctMetaLeads', label: '% Meta Leads', value: fmtPct(record.pctMetaLeads), status: statusFor('pctMetaLeads', record.pctMetaLeads), deltaType: 'pp', curr: record.pctMetaLeads, prevVal: prev?.pctMetaLeads, betterWhen: 'up' },
+    { key: 'pctMeta', label: '% Meta', value: fmtPct(record.pctMeta), status: statusFor('pctMeta', record.pctMeta), deltaType: 'pp', curr: record.pctMeta, prevVal: prev?.pctMeta, betterWhen: 'up', goalInfo: { actual: record.facturacion, meta: record.metaFacturacion, unit: 'money' } },
+    { key: 'pctMetaVentas', label: '% Meta Ventas', value: fmtPct(record.pctMetaVentas), status: statusFor('pctMetaVentas', record.pctMetaVentas), deltaType: 'pp', curr: record.pctMetaVentas, prevVal: prev?.pctMetaVentas, betterWhen: 'up', goalInfo: { actual: record.ventas, meta: record.metaVentas, unit: 'count' } },
+    { key: 'pctMetaLeads', label: '% Meta Leads', value: fmtPct(record.pctMetaLeads), status: statusFor('pctMetaLeads', record.pctMetaLeads), deltaType: 'pp', curr: record.pctMetaLeads, prevVal: prev?.pctMetaLeads, betterWhen: 'up', goalInfo: { actual: record.leads, meta: record.metaLeads, unit: 'count' } },
     { key: 'icv', label: 'ICV', value: fmtPct(record.icv), status: statusFor('icv', record.icv), deltaType: 'pp', curr: record.icv, prevVal: prev?.icv, betterWhen: 'up' },
     { key: 'pctRenovacion', label: '% Renovación', value: fmtPct(record.pctRenovacion), status: statusFor('pctRenovacion', record.pctRenovacion), deltaType: 'pp', curr: record.pctRenovacion, prevVal: prev?.pctRenovacion, betterWhen: 'up' },
     { key: 'rotacion', label: 'Rotación', value: fmtPct(record.rotacion), status: statusFor('rotacion', record.rotacion), deltaType: 'pp', curr: record.rotacion, prevVal: prev?.rotacion, betterWhen: 'down' },
@@ -419,6 +419,7 @@ function renderKpiCards(record, data) {
       deltaClass = improved ? 'up' : 'down';
     }
     const arrow = delta == null ? '' : delta > 0 ? '▲ ' : delta < 0 ? '▼ ' : '';
+    const goalStr = fmtGoalProgress(c.goalInfo);
 
     return `
     <div class="kpi-card ${c.status ? 'status-' + c.status : ''} ${c.headline ? 'headline' : ''}">
@@ -428,9 +429,25 @@ function renderKpiCards(record, data) {
       </div>
       <div class="kpi-value">${c.value}</div>
       ${c.sub ? `<div class="kpi-sub">${c.sub}</div>` : ''}
+      ${goalStr ? `<div class="kpi-goal">${goalStr}</div>` : ''}
       ${deltaStr ? `<div class="kpi-delta ${deltaClass}">${arrow}${deltaStr} vs. mes ant.</div>` : ''}
     </div>`;
   }).join('');
+}
+
+function fmtGoalProgress(goalInfo) {
+  if (!goalInfo) return null;
+  const { actual, meta, unit } = goalInfo;
+  if (actual == null || meta == null || !meta) return null;
+
+  const fmt = unit === 'money' ? fmtMoney : (v) => Math.round(v).toLocaleString('es-AR');
+  const restante = meta - actual;
+
+  const restanteStr = restante <= 0
+    ? `Superado por ${fmt(Math.abs(restante))}`
+    : `Faltan ${fmt(restante)}`;
+
+  return `${fmt(actual)} / ${fmt(meta)} · ${restanteStr}`;
 }
 
 function renderCharts(data) {
@@ -810,13 +827,15 @@ async function refreshComercial() {
     state.comercial.diaria = {};
     diarioSnap.docs.forEach(d => { state.comercial.diaria[d.id] = d.data(); });
 
-    // Cargar resumen mensual (inversión / ticket)
+    // Cargar resumen mensual (inversión / ticket / objetivo)
     const mensualDoc = await db.collection('clientes').doc(state.currentGymId)
       .collection('comercialMensual').doc(mesId).get();
-    state.comercial.mensual = mensualDoc.exists ? mensualDoc.data() : { inversion: 0, ticketProm: 0 };
+    state.comercial.mensual = mensualDoc.exists ? mensualDoc.data() : { inversion: 0, ticketProm: 0, metaLeads: 0, metaVentas: 0 };
 
     document.getElementById('com_inversion').value = state.comercial.mensual.inversion || '';
     document.getElementById('com_ticketProm').value = state.comercial.mensual.ticketProm || '';
+    document.getElementById('com_metaLeads').value = state.comercial.mensual.metaLeads || '';
+    document.getElementById('com_metaVentas').value = state.comercial.mensual.metaVentas || '';
 
     renderDiariaTable(daysCount, mesId);
     renderResumenMensual();
@@ -945,17 +964,20 @@ function comercialTotalesMes() {
 }
 
 document.getElementById('saveComercialMensualBtn').addEventListener('click', saveComercialMensual);
+document.getElementById('saveComercialObjetivoBtn').addEventListener('click', saveComercialMensual);
 
 async function saveComercialMensual() {
   if (!state.currentGymId) { showToast('No hay gimnasio seleccionado.', true); return; }
   const inversion = parseFloat(document.getElementById('com_inversion').value) || 0;
   const ticketProm = parseFloat(document.getElementById('com_ticketProm').value) || 0;
-  state.comercial.mensual = { inversion, ticketProm };
+  const metaLeads = parseFloat(document.getElementById('com_metaLeads').value) || 0;
+  const metaVentas = parseFloat(document.getElementById('com_metaVentas').value) || 0;
+  state.comercial.mensual = { inversion, ticketProm, metaLeads, metaVentas };
 
   try {
     await db.collection('clientes').doc(state.currentGymId)
       .collection('comercialMensual').doc(comercialMesId())
-      .set({ inversion, ticketProm }, { merge: true });
+      .set({ inversion, ticketProm, metaLeads, metaVentas }, { merge: true });
     showToast('Resumen mensual guardado.');
     renderResumenMensual();
   } catch (err) {
@@ -965,7 +987,7 @@ async function saveComercialMensual() {
 
 function renderResumenMensual() {
   const totals = comercialTotalesMes();
-  const { inversion = 0, ticketProm = 0 } = state.comercial.mensual || {};
+  const { inversion = 0, ticketProm = 0, metaLeads = 0, metaVentas = 0 } = state.comercial.mensual || {};
 
   const costoLead = totals.averiguadores ? inversion / totals.averiguadores : null;
   const cac = totals.ventasTotales ? inversion / totals.ventasTotales : null;
@@ -977,33 +999,36 @@ function renderResumenMensual() {
   document.getElementById('m_facturacionEstimada').textContent = fmtMoney(facturacionEstimada);
   document.getElementById('m_roi').textContent = roi != null ? fmtPct(roi) : '—';
 
-  renderFunnelChart(totals);
+  renderFunnelChart(totals, { metaLeads, metaVentas });
 }
 
-function renderFunnelChart(totals) {
+function renderFunnelChart(totals, metas = {}) {
+  const { metaLeads = 0, metaVentas = 0 } = metas;
   const stages = [
-    { label: 'Averiguadores', value: totals.averiguadores },
+    { label: 'Averiguadores', value: totals.averiguadores, meta: metaLeads },
     { label: 'Agendados', value: totals.agendados },
     { label: 'Asistieron', value: totals.asistieron },
     { label: 'Visitas', value: totals.visitas },
-    { label: 'Ventas', value: totals.ventasTotales },
+    { label: 'Ventas', value: totals.ventasTotales, meta: metaVentas },
   ];
 
   const colors = ['#16161A', '#5A3A28', '#8C4A2A', '#BF552C', '#E4602E'];
 
-  const W = 640;
+  const svgW = 640;
+  const funnelW = 420;   // ancho máximo del embudo (deja lugar a la derecha para "Meta: X")
+  const centerX = 260;   // centro horizontal del embudo, corrido a la izquierda
   const segH = 64;
   const gap = 34;
-  const maxVal = Math.max(1, ...stages.map(s => s.value || 0));
+  const maxVal = Math.max(1, ...stages.map(s => s.value || 0), ...stages.map(s => s.meta || 0));
   const minWidthFrac = 0.12; // ancho mínimo visible aunque el valor sea 0
 
   const widthFor = (v) => {
     const frac = Math.max(minWidthFrac, (v || 0) / maxVal);
-    return frac * W;
+    return frac * funnelW;
   };
 
   const totalH = stages.length * segH + (stages.length - 1) * gap;
-  let svg = `<svg viewBox="0 0 ${W} ${totalH}" width="100%" style="max-width:520px; display:block; margin:0 auto;" xmlns="http://www.w3.org/2000/svg">`;
+  let svg = `<svg viewBox="0 0 ${svgW} ${totalH}" width="100%" style="max-width:560px; display:block; margin:0 auto;" xmlns="http://www.w3.org/2000/svg">`;
 
   stages.forEach((stage, i) => {
     const y = i * (segH + gap);
@@ -1011,18 +1036,28 @@ function renderFunnelChart(totals) {
     const nextVal = i < stages.length - 1 ? stages[i + 1].value : stage.value;
     const bottomW = i < stages.length - 1 ? widthFor(nextVal) : topW;
 
-    const topL = (W - topW) / 2, topR = (W + topW) / 2;
-    const botL = (W - bottomW) / 2, botR = (W + bottomW) / 2;
+    const topL = centerX - topW / 2, topR = centerX + topW / 2;
+    const botL = centerX - bottomW / 2, botR = centerX + bottomW / 2;
 
     svg += `<polygon points="${topL},${y} ${topR},${y} ${botR},${y + segH} ${botL},${y + segH}" fill="${colors[i]}" />`;
-    svg += `<text x="${W / 2}" y="${y + segH / 2 - 6}" text-anchor="middle" fill="#F5F3EF" font-family="Barlow Condensed, sans-serif" font-weight="700" font-size="17" text-transform="uppercase" letter-spacing="1">${stage.label}</text>`;
-    svg += `<text x="${W / 2}" y="${y + segH / 2 + 16}" text-anchor="middle" fill="#F5F3EF" font-family="JetBrains Mono, monospace" font-weight="600" font-size="15" opacity="0.9">${(stage.value || 0).toLocaleString('es-AR')}</text>`;
+    svg += `<text x="${centerX}" y="${y + segH / 2 - 6}" text-anchor="middle" fill="#F5F3EF" font-family="Barlow Condensed, sans-serif" font-weight="700" font-size="17" text-transform="uppercase" letter-spacing="1">${stage.label}</text>`;
+    svg += `<text x="${centerX}" y="${y + segH / 2 + 16}" text-anchor="middle" fill="#F5F3EF" font-family="JetBrains Mono, monospace" font-weight="600" font-size="15" opacity="0.9">${(stage.value || 0).toLocaleString('es-AR')}</text>`;
+
+    // Marca de objetivo: línea punteada en el ancho que correspondería a la meta,
+    // solo para las etapas que tienen meta cargada (Averiguadores y Ventas).
+    if (stage.meta) {
+      const metaW = widthFor(stage.meta);
+      const metaX = centerX + metaW / 2; // borde derecho de la marca
+      const cumplio = (stage.value || 0) >= stage.meta;
+      svg += `<line x1="${metaX}" y1="${y - 4}" x2="${metaX}" y2="${y + segH + 4}" stroke="${cumplio ? '#35A667' : '#D6473C'}" stroke-width="2" stroke-dasharray="4,3" />`;
+      svg += `<text x="${centerX + funnelW / 2 + 14}" y="${y + segH / 2 + 4}" text-anchor="start" fill="${cumplio ? '#35A667' : '#D6473C'}" font-family="JetBrains Mono, monospace" font-weight="600" font-size="12">Meta: ${stage.meta.toLocaleString('es-AR')}</text>`;
+    }
 
     if (i < stages.length - 1) {
       const pct = stage.value ? (nextVal / stage.value) * 100 : null;
       const pctLabel = pct != null ? pct.toFixed(0) + '%' : '—';
       const gy = y + segH + gap / 2;
-      svg += `<text x="${W / 2}" y="${gy + 5}" text-anchor="middle" fill="#7C7973" font-family="JetBrains Mono, monospace" font-weight="600" font-size="13">▼ ${pctLabel}</text>`;
+      svg += `<text x="${centerX}" y="${gy + 5}" text-anchor="middle" fill="#7C7973" font-family="JetBrains Mono, monospace" font-weight="600" font-size="13">▼ ${pctLabel}</text>`;
     }
   });
 
