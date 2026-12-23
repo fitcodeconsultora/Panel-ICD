@@ -135,6 +135,7 @@ document.getElementById('logoutBtn').addEventListener('click', () => auth.signOu
 auth.onAuthStateChanged(async (fbUser) => {
   if (!fbUser) {
     state.user = null;
+    resetAdminAccess();
     document.getElementById('loginScreen').style.display = 'flex';
     document.getElementById('app').classList.remove('visible');
     return;
@@ -157,8 +158,24 @@ auth.onAuthStateChanged(async (fbUser) => {
   await initForRole();
 });
 
+// Oculta el menú/sección Administración y vuelve al Dashboard.
+function resetAdminAccess() {
+  const nav = document.getElementById('navAdmin');
+  if (nav) nav.style.display = 'none';
+  const view = document.getElementById('view-admin');
+  if (view) view.classList.remove('active');
+  if (nav) nav.classList.remove('active');
+  const dash = document.getElementById('view-dashboard');
+  if (dash && !document.querySelector('.panel-view.active')) {
+    dash.classList.add('active');
+    const b = document.querySelector('.nav-btn[data-view="dashboard"]');
+    if (b) b.classList.add('active');
+  }
+}
+
 async function initForRole() {
   const gymSelectEl = document.getElementById('gymSelect');
+  resetAdminAccess();
 
   if (state.user.rol === 'admin') {
     document.getElementById('navAdmin').style.display = 'block';
@@ -210,6 +227,7 @@ async function loadGymData(gymId) {
 
 document.querySelectorAll('.nav-btn').forEach(btn => {
   btn.addEventListener('click', () => {
+    if (btn.dataset.view === 'admin' && state.user?.rol !== 'admin') return;
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.panel-view').forEach(v => v.classList.remove('active'));
     btn.classList.add('active');
@@ -1174,6 +1192,7 @@ document.getElementById('adm_userRol').addEventListener('change', (e) => {
 });
 
 async function refreshAdmin() {
+  if (state.user?.rol !== 'admin') return;
   // Refrescar lista de gimnasios (por si se creó uno nuevo)
   const gymsSnap = await db.collection('clientes').get();
   state.gyms = gymsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
